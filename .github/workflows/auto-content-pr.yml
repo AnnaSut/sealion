@@ -1,0 +1,77 @@
+name: Auto PR for content changes
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'README.md'
+      - 'SUMMARY.md'
+      - 'benchmarks/**'
+      - 'guides/**'
+      - 'models/**'
+      - 'overview/**'
+      - 'resources/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  create_or_update_pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute changed files since last commit
+        id: diff
+        run: |
+          base_ref="${{ github.event.before }}"
+          head_ref="${{ github.sha }}"
+          if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
+            base_ref=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+          fi
+          echo "Base: $base_ref"; echo "Head: $head_ref"
+          files=$(git diff --name-only "$base_ref" "$head_ref" -- \
+            README.md SUMMARY.md benchmarks/ guides/ models/ overview/ resources/ | sed 's/^/- /')
+          if [ -z "$files" ]; then
+            files="- No content files changed"
+          fi
+          echo "files<<EOF" >> $GITHUB_OUTPUT
+          echo "$files" >> $GITHUB_OUTPUT
+          echo "\nEOF" >> $GITHUB_OUTPUT
+
+      - name: Build PR body from template
+        id: body
+        run: |
+          TEMPLATE_PATH=.github/pull_request_template.md
+          BODY=$(cat "$TEMPLATE_PATH")
+          NEW_BODY=$(awk '1;/<!-- AUTO_SECTION:CHANGED_FILES_START -->/{flag=1;print;print ENVIRON["CHANGED_FILES"];next}/<!-- AUTO_SECTION:CHANGED_FILES_END -->/{flag=0} !flag' CHANGED_FILES="$${{ steps.diff.outputs.files }}" "$TEMPLATE_PATH")
+          echo "body<<EOF" >> $GITHUB_OUTPUT
+          echo "$NEW_BODY" >> $GITHUB_OUTPUT
+          echo "\nEOF" >> $GITHUB_OUTPUT
+
+      - name: Create or update PR
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore: auto PR for content changes"
+          title: "Automated PR: Content updates"
+          body: ${{ steps.body.outputs.body }}
+          branch: ci/auto-content-pr
+          base: main
+          delete-branch: true
+          add-paths: |
+            README.md
+            SUMMARY.md
+            benchmarks/**
+            guides/**
+            models/**
+            overview/**
+            resources/**
+          labels: |
+            automated
+            docs
